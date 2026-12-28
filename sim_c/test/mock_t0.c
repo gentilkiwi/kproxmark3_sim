@@ -19,6 +19,8 @@ unsigned char t0_in[300]; int t0_in_n;
 int t0_single_left;
 int t0_recv_calls;      /* UART_Recv calls: a drain shows up as an extra one */
 int t0_bad_byte;        /* one-based receive index with bad parity */
+int t0_gap[2048];       /* whole slices of silence before each queued byte */
+long t0_waited;         /* slices spent waiting on the card */
 
 static void push(unsigned char c){ toterm[wr++] = c; }
 static void push_sw(void){ push((unsigned char)t0_sw1); push((unsigned char)t0_sw2); }
@@ -52,10 +54,16 @@ void UART_Send(UINT8 c) {
 }
 
 UINT8 UART_Recv(UINT8 *p, UINT16 s) {
-    (void)s;
     t0_recv_calls++;
     if (t0_recv_calls == t0_bad_byte) uart_parity_err = 1;
-    if (rd < wr) { *p = toterm[rd++]; return 1; }
+    if (s == 0) s = 1;
+    if ((rd < wr) && (t0_gap[rd] < (int)s)) {
+        t0_waited += t0_gap[rd];
+        *p = toterm[rd++];
+        return 1;
+    }
+    if (rd < wr) t0_gap[rd] -= s;
+    t0_waited += s;
     *p = 0; return 0;
 }
 /* Same contract as the firmware's: read up to `want` into dst, stop early if
@@ -98,6 +106,7 @@ void t0_reset(void) {
     t0_mode = 0; t0_nulls = 0; t0_outlen = 0; t0_expect_in = 0;
     t0_sw1 = 0x90; t0_sw2 = 0x00; t0_recv_calls = 0;
     t0_bad_byte = 0;
+    memset(t0_gap, 0, sizeof(t0_gap)); t0_waited = 0;
 }
 const unsigned char *t0_header(void){ return hdr; }
 

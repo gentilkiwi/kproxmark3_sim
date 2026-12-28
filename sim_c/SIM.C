@@ -52,6 +52,15 @@ static void run_command(UINT8 cmd);
  * high; be far more generous than that. */
 #define ATR_WAIT_SLICES   T0_MS_TO_SLICES(200UL)
 
+/* ISO/IEC 7816-3 8.1: up to 9600 etu between two ATR characters, 0.9 s at the
+ * default etu.  Oberthur ID-One PIV pauses over 100 ms after TS. */
+#define ATR_IDLE_SLICES   T0_MS_TO_SLICES(900UL)
+
+/* Everything after TS shares one budget.  The Proxmark3 client gives up on an
+ * ATR after 2.5 s and only this module can release SCL, see T1_BUDGET_SLICES.
+ * 50 ms of reset + ATR_WAIT_SLICES + this is 2.25 s at the very worst. */
+#define ATR_BUDGET_SLICES T0_MS_TO_SLICES(2000UL)
+
 /* ISO/IEC 7816-3 7.2: at least 16 etu between characters travelling in
  * opposite directions.  The old code used a flat 100 us here. */
 #define T0_TURNAROUND_ETU 16
@@ -116,6 +125,24 @@ static UINT16 recv_to_pm3(UINT16 first_slices) {
     return n;
 }
 
+/* What is left of ATR_BUDGET_SLICES. */
+static UINT8 xdata atr_budget;
+
+// One ATR character after TS. Every poll is charged a whole slice, even when the
+// character is already there, so the budget is a hard limit on the time spent.
+static UINT8 atr_recv(UINT8 xdata *dst) {
+    UINT8 idle = (UINT8)ATR_IDLE_SLICES;
+
+    while (idle && atr_budget) {
+        idle--;
+        atr_budget--;
+        if (UART_Recv(dst, 1)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Length driven read of an ATR, ISO/IEC 7816-3 clause 8. TS and T0 say exactly
 // what follows: an interface byte for every bit set in a Y nibble, the next Y
 // coming from each TD, then K historical bytes, then TCK unless T=0 is the only
@@ -134,7 +161,9 @@ static UINT16 recv_atr_to_pm3(UINT16 first_slices) {
     if (!UART_Recv(&atr[0], first_slices)) {      /* TS */
         return 0;
     }
-    if (!UART_Recv(&atr[1], RX_IDLE_SLICES)) {    /* T0 */
+    atr_budget = (UINT8)ATR_BUDGET_SLICES;
+
+    if (!atr_recv(&atr[1])) {                     /* T0 */
         return 1;
     }
     n = 2;
@@ -154,7 +183,7 @@ static UINT16 recv_atr_to_pm3(UINT16 first_slices) {
             if (n >= TRANSFER_MAX_DATA) {
                 return n;
             }
-            if (!UART_Recv(&atr[n], RX_IDLE_SLICES)) {
+            if (!atr_recv(&atr[n])) {
                 return n;
             }
 
@@ -174,13 +203,13 @@ static UINT16 recv_atr_to_pm3(UINT16 first_slices) {
         if (n >= TRANSFER_MAX_DATA) {
             return n;
         }
-        if (!UART_Recv(&atr[n], RX_IDLE_SLICES)) {
+        if (!atr_recv(&atr[n])) {
             return n;
         }
         n++;
     }
 
-    if (need_tck && (n < TRANSFER_MAX_DATA) && UART_Recv(&atr[n], RX_IDLE_SLICES)) {
+    if (need_tck && (n < TRANSFER_MAX_DATA) && atr_recv(&atr[n])) {
         n++;
     }
 
