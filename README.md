@@ -53,6 +53,21 @@ if all goes well,  you will have the following output
 
 ## Protocol support
 
+### v4.67: cards that pause inside the ATR
+
+Characters of an ATR may be up to 9600 etu apart, 0.9 s at the default rate.
+Earlier versions gave up after 100 ms, so a card that pauses after TS, such as
+the Oberthur ID-One PIV, came back as a one byte ATR.
+
+`GENERATE_ATR` now waits 0.9 s for each character, within a budget of 2 s for
+everything after TS. With the reset and the wait for TS that is 2.25 s at most,
+inside the 2.5 s the Proxmark3 client allows. Each character is charged at
+least 25 ms, so an ATR with several long pauses can still come back short. An
+ATR that ends early now takes about 0.9 s to report instead of 0.1 s.
+
+Validation: Keil C51 9.60.7, 7959 bytes code, 646 bytes XDATA, and all seven
+host suites. Not yet tried on a card.
+
 ### v4.66: TA1=0x96 clock and receive fixes
 
 TA1=0x96 selects F=512, D=32. At the default 4 MHz card clock this is

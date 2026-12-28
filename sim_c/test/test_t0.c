@@ -13,6 +13,8 @@ extern void t0_reset(void);
 extern int t0_mode, t0_nulls, t0_outlen, t0_expect_in, t0_sw1, t0_sw2, t0_in_n;
 extern int t0_recv_calls;
 extern int t0_bad_byte;
+extern int t0_gap[];
+extern long t0_waited;
 extern unsigned char t0_in[];
 extern const unsigned char *t0_header(void);
 extern void t0_push_raw(const unsigned char *b, int n);
@@ -131,6 +133,58 @@ int main(void) {
         printf("no ATR at all\n");
         setup();
         CHECK(recv_atr_to_pm3(4) == 0);
+        CHECK(t0_waited == 4);
+
+        /* gaps and waits below are in 25 ms slices */
+        printf("ATR with a 150 ms pause after TS\n");
+        setup();
+        t0_push_raw(atrs[0].b, atrs[0].len);
+        t0_gap[1] = 6;
+        CHECK(recv_atr_to_pm3(4) == (UINT16)atrs[0].len);
+
+        printf("ATR with a 9600 etu pause, first, middle and TCK\n");
+        {
+            static const int at[3] = { 1, 7, 14 };
+            for (t = 0; t < 3; t++) {
+                setup();
+                t0_push_raw(atrs[0].b, atrs[0].len);
+                t0_gap[at[t]] = 35;
+                CHECK(recv_atr_to_pm3(4) == (UINT16)atrs[0].len);
+            }
+        }
+
+        printf("longest ATR still has room for one 9600 etu pause\n");
+        {
+            unsigned char longest[33];
+            memset(longest, 0x20, sizeof(longest));
+            longest[0] = 0x3B; longest[1] = 0xFF;           /* TA1..TD1, K = 15 */
+            longest[5] = 0xF1; longest[9] = 0xF1;           /* TD1, TD2 */
+            longest[13] = 0x31;                             /* TD3: TA4 TB4 */
+            setup();
+            t0_push_raw(longest, 32);
+            t0_gap[1] = 35;
+            CHECK(recv_atr_to_pm3(4) == 32);
+            CHECK(t0_rx_consumed() == 32);
+        }
+
+        printf("a pause past 9600 etu ends the ATR\n");
+        setup();
+        t0_push_raw(atrs[0].b, atrs[0].len);
+        t0_gap[1] = 36;
+        CHECK(recv_atr_to_pm3(4) == 1);
+        CHECK(t0_waited == 36);
+
+        printf("a crawling card cannot outlast the ATR budget\n");
+        setup();
+        t0_push_raw(atrs[0].b, atrs[0].len);
+        for (t = 1; t < 15; t++) t0_gap[t] = 35;
+        CHECK(recv_atr_to_pm3(4) == 3);
+        CHECK(t0_waited <= 80);
+
+        printf("an endless TD chain cannot outlast the ATR budget\n");
+        setup();
+        for (t = 0; t < 300; t++) { static const unsigned char td[1] = {0x80}; t0_push_raw(td, 1); }
+        CHECK(recv_atr_to_pm3(4) == 81);
     }
 
     /* A cut-off exchange must clear the line, or what the card was still
